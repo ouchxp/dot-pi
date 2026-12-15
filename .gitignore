@@ -10,6 +10,7 @@ agent/cursor-models.json
 agent/npm/
 agent/run-history.jsonl
 agent/sessions/
+agent/pi-subagents/herdr-run-journal
 agent/pi-subagents/last-seen-version.json
 agent/pi-web-access/last-seen-version.json
 agent/extensions/magpie.ts

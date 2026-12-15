@@ -14,22 +14,30 @@ import type {
  *
  *   - Ghostty (macOS): AppleScript split with a surface configuration
  *   - Orca: `orca terminal split --direction horizontal --command ...`
+ *   - Rex: `rex split -- /bin/bash -c <script>`
+ *   - Herdr desktop: `herdr-app do pane.split --argv [...]`
  *
  * The pane runs `pi --fork <session-file> [message]`, which creates a forked
  * session from the current conversation. With a message, the side chat sends
  * it immediately; without, the editor is restored from the last prompt.
  */
 
-export type TerminalId = "ghostty" | "orca";
+export type TerminalId = "ghostty" | "orca" | "rex" | "herdr";
 
 export function detectTerminal(
   env: NodeJS.ProcessEnv = process.env,
 ): TerminalId | null {
+  // Herdr desktop terminals run through herdr-core (hc) and keep the host TERM_PROGRAM.
+  if (env.HC_TERMINAL_ID && env.HC_TERMINAL_SOCKET) {
+    return "herdr";
+  }
   switch ((env.TERM_PROGRAM ?? "").toLowerCase()) {
     case "ghostty":
       return "ghostty";
     case "orca":
       return "orca";
+    case "rex":
+      return "rex";
     default:
       return null;
   }
@@ -47,8 +55,8 @@ export interface PaneCommandOptions {
   message?: string;
 }
 
-/** The shell command the new pane runs: `<launcher> --fork <session-file> [message]`. */
-export function buildPaneCommand(opts: PaneCommandOptions): string {
+/** The bash script the throwaway pane shell runs. */
+export function buildPaneScript(opts: PaneCommandOptions): string {
   const parts = [...opts.launcher.map(shq), "--fork", shq(opts.sessionFile)];
   if (opts.message) parts.push(shq(opts.message));
   const shell = process.env.SHELL ?? "/bin/bash";
@@ -65,8 +73,12 @@ export function buildPaneCommand(opts: PaneCommandOptions): string {
     "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/opt/homebrew/sbin" +
     ":$HOME/.nodenv/shims:$HOME/.nodenv/bin:$HOME/.local/bin:$PATH";
   // double quotes: $HOME / $PATH expand in the pane's bash; no user input lands here
-  const script = `trap '' INT; export PATH="${fullPath}"; ${parts.join(" ")}; exec -l ${shq(shell)}`;
-  return `${shq("/bin/bash")} -c ${shq(script)}`;
+  return `trap '' INT; export PATH="${fullPath}"; ${parts.join(" ")}; exec -l ${shq(shell)}`;
+}
+
+/** The shell command the new pane runs: `<launcher> --fork <session-file> [message]`. */
+export function buildPaneCommand(opts: PaneCommandOptions): string {
+  return `${shq("/bin/bash")} -c ${shq(buildPaneScript(opts))}`;
 }
 
 /** AppleScript string literal escaping (backslash and double quote). */
@@ -287,6 +299,186 @@ async function splitGhostty(
 }
 
 // ---------------------------------------------------------------------------
+// Rex adapter
+// ---------------------------------------------------------------------------
+
+/** Locations the rex CLI may be installed when it is not on PATH. */
+export function rexCliCandidates(
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  const candidates: string[] = [];
+  if (env.REX_BIN_DIR) candidates.push(resolve(env.REX_BIN_DIR, "rex"));
+  candidates.push(
+    `${homedir()}/.local/bin/rex`,
+    "/opt/homebrew/bin/rex",
+    "/usr/local/bin/rex",
+  );
+  return candidates;
+}
+
+async function resolveRexCli(pi: ExtensionAPI): Promise<string | null> {
+  for (const candidate of rexCliCandidates()) {
+    if (existsSync(candidate)) return candidate;
+  }
+  try {
+    const res = await pi.exec("which", ["rex"]);
+    const bin = res.stdout.trim();
+    if (res.code === 0 && bin) return bin;
+  } catch {
+    // fall through
+  }
+  return null;
+}
+
+/** Split the focused Rex block right; run `script` in the new block. */
+async function splitRex(
+  pi: ExtensionAPI,
+  ctx: ExtensionContext,
+  script: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const cli = await resolveRexCli(pi);
+  if (!cli) {
+    return {
+      ok: false,
+      error:
+        "rex CLI not found (REX_BIN_DIR, PATH, /opt/homebrew/bin, /usr/local/bin).",
+    };
+  }
+  // rex split takes COMMAND as argv, so a long fork message never passes
+  // through the pane shell's canonical line input limit.
+  const res = await pi.exec(cli, [
+    "split",
+    "--split=right",
+    "--cwd",
+    ctx.cwd,
+    "--focus",
+    "--",
+    "/bin/bash",
+    "-c",
+    script,
+  ]);
+  if (res.code !== 0) {
+    return {
+      ok: false,
+      error: res.stderr.trim() || res.stdout.trim() || `exit code ${res.code}`,
+    };
+  }
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Herdr desktop adapter
+// ---------------------------------------------------------------------------
+
+/** Locations the herdr-app CLI may be installed when it is not on PATH. */
+export function herdrAppCliCandidates(): string[] {
+  return [
+    `${homedir()}/.local/bin/herdr-app`,
+    "/Applications/Herdr.app/Contents/MacOS/Herdr",
+    "/opt/homebrew/bin/herdr-app",
+    "/usr/local/bin/herdr-app",
+  ];
+}
+
+async function resolveHerdrAppCli(pi: ExtensionAPI): Promise<string | null> {
+  try {
+    const res = await pi.exec("which", ["herdr-app"]);
+    const bin = res.stdout.trim();
+    if (res.code === 0 && bin) return bin;
+  } catch {
+    // fall through
+  }
+  for (const candidate of herdrAppCliCandidates()) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+interface HerdrAppList {
+  spaces?: Array<{
+    tabs?: Array<{ terminals?: Array<{ terminal?: string; pane?: string }> }>;
+  }>;
+}
+
+/** Pane ID of the herdr-core terminal running this pi session. */
+async function findHerdrPane(
+  pi: ExtensionAPI,
+  cli: string,
+  terminalId: string,
+): Promise<string | null> {
+  const res = await pi.exec(cli, ["ls"]);
+  if (res.code !== 0) return null;
+  try {
+    const data = JSON.parse(res.stdout) as HerdrAppList;
+    for (const space of data.spaces ?? []) {
+      for (const tab of space.tabs ?? []) {
+        for (const entry of tab.terminals ?? []) {
+          if (entry.terminal === terminalId) return entry.pane ?? null;
+        }
+      }
+    }
+  } catch {
+    // fall through
+  }
+  return null;
+}
+
+/** Split the calling Herdr desktop pane right; run `script` in the new pane. */
+async function splitHerdr(
+  pi: ExtensionAPI,
+  ctx: ExtensionContext,
+  script: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const cli = await resolveHerdrAppCli(pi);
+  if (!cli) {
+    return {
+      ok: false,
+      error:
+        "herdr-app CLI not found (PATH, ~/.local/bin, /Applications/Herdr.app).",
+    };
+  }
+  const terminalId = process.env.HC_TERMINAL_ID;
+  if (!terminalId) {
+    return { ok: false, error: "HC_TERMINAL_ID is not set." };
+  }
+  const paneId = await findHerdrPane(pi, cli, terminalId);
+  if (!paneId) {
+    return {
+      ok: false,
+      error: `herdr-app ls has no pane for terminal ${terminalId}.`,
+    };
+  }
+  // pane.split takes argv directly, so a long fork message never passes
+  // through the terminal canonical line limit.
+  const argv = ["/bin/bash", "-c", `cd ${shq(ctx.cwd)} && ${script}`];
+  const res = await pi.exec(cli, [
+    "do",
+    "pane.split",
+    "--direction",
+    "right",
+    "--pane",
+    paneId,
+    "--argv",
+    JSON.stringify(argv),
+  ]);
+  if (res.code !== 0) {
+    return {
+      ok: false,
+      error: res.stderr.trim() || res.stdout.trim() || `exit code ${res.code}`,
+    };
+  }
+  let error: string | undefined;
+  try {
+    const data = JSON.parse(res.stdout) as { error?: unknown };
+    if (data?.error) error = String(data.error);
+  } catch {
+    // non-JSON success reply is still success
+  }
+  if (error) return { ok: false, error };
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
 // Side chat flow
 // ---------------------------------------------------------------------------
 
@@ -308,7 +500,7 @@ async function openSideChat(
   if (!terminal) {
     ctx.ui.notify(
       `Terminal not supported for side pane (TERM_PROGRAM=${process.env.TERM_PROGRAM ?? "unset"}). ` +
-        "side-pane-fork supports Ghostty and Orca.",
+        "side-pane-fork supports Ghostty, Orca, Rex, and Herdr.",
       "error",
     );
     return;
@@ -329,18 +521,25 @@ async function openSideChat(
     );
     return;
   }
-  const command = buildPaneCommand({
+  const paneOpts = {
     launcher,
     sessionFile: resolve(ctx.cwd, sessionFile),
     message,
-  });
+  };
+  const command = buildPaneCommand(paneOpts);
+  const script = buildPaneScript(paneOpts);
 
   let result: { ok: boolean; error?: string };
   try {
-    result =
-      terminal === "ghostty"
-        ? await splitGhostty(pi, ctx, command)
-        : await splitOrca(pi, ctx, command);
+    if (terminal === "ghostty") {
+      result = await splitGhostty(pi, ctx, command);
+    } else if (terminal === "orca") {
+      result = await splitOrca(pi, ctx, command);
+    } else if (terminal === "rex") {
+      result = await splitRex(pi, ctx, script);
+    } else {
+      result = await splitHerdr(pi, ctx, script);
+    }
   } catch (err) {
     result = {
       ok: false,
@@ -348,8 +547,14 @@ async function openSideChat(
     };
   }
   if (!result.ok) {
+    const labels: Record<TerminalId, string> = {
+      ghostty: "Ghostty",
+      orca: "Orca",
+      rex: "Rex",
+      herdr: "Herdr",
+    };
     ctx.ui.notify(
-      `${terminal === "ghostty" ? "Ghostty" : "Orca"} split failed: ${result.error ?? "unknown error"}`,
+      `${labels[terminal]} split failed: ${result.error ?? "unknown error"}`,
       "error",
     );
     return;
@@ -371,7 +576,7 @@ async function openSideChat(
 export default function (pi: ExtensionAPI) {
   pi.registerCommand("side", {
     description:
-      "Open a side chat: fork the current conversation into a split pane (Ghostty/Orca)",
+      "Open a side chat: fork the current conversation into a split pane (Ghostty/Orca/Rex/Herdr)",
     handler: async (args, ctx) => {
       const message = args?.trim() || undefined;
       await openSideChat(pi, ctx, message);

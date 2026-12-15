@@ -22,7 +22,7 @@
       "enabled": false
     }
   },
-  "widget": {
-    "visible": false
+  "ui": {
+    "compactWidget": true
   }
 }

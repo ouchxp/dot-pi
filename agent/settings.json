@@ -1,7 +1,7 @@
 {
   "defaultModel": "group/claude-sonnet",
   "defaultProvider": "magpie",
-  "lastChangelogVersion": "1.7.0",
+  "lastChangelogVersion": "1.10.0",
   "theme": "dark",
   "defaultThinkingLevel": "max",
   "modelThinkingLevels": {
@@ -32,7 +32,8 @@
     "npm:pi-tool-display",
     "npm:pi-zentui",
     "https://github.com/ayghri/i-have-adhd",
-    "npm:@ff-labs/pi-fff"
+    "npm:@ff-labs/pi-fff",
+    "npm:pi-seamless-copy@0.1.0"
   ],
   "subagents": {
     "agentOverrides": {
@@ -180,10 +181,12 @@
   ],
   "extensionChangelogVersions": {
     "{\"source\":\"npm:pi-subagents\",\"scope\":\"user\"}": "0.90.0",
-    "{\"source\":\"npm:pi-lens\",\"scope\":\"user\"}": "4.5.3",
+    "{\"source\":\"npm:pi-lens\",\"scope\":\"user\"}": "4.6.1",
     "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0",
     "{\"source\":\"npm:pi-tool-display\",\"scope\":\"user\"}": "0.5.0",
-    "{\"source\":\"npm:@narumitw/pi-btw\",\"scope\":\"user\"}": "0.65.0"
+    "{\"source\":\"npm:@narumitw/pi-btw\",\"scope\":\"user\"}": "0.67.2",
+    "{\"source\":\"npm:pi-seamless-copy@0.1.0\",\"scope\":\"user\"}": "0.1.0"
   },
-  "outputPad": 0
+  "outputPad": 0,
+  "radiusIntroShown": true
 }

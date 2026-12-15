@@ -76,17 +76,34 @@ function launchedAgents(): string[] | undefined {
 // ~/.mycli.log and ~/.mycli_history are the two explicit file exceptions:
 // mycli appends its own log and history there and is otherwise a read-only client.
 // ~/Projects/ai-docs/reviews is allowed so review ledgers remain writable when needed.
+// ~/.pi/agent/sessions is allowed so Pi and pi-subagents can save session artifacts
+// (subagent context/output files) while Ask Mode is active.
 const MYCLI_WRITE_PATHS = [".mycli.log", ".mycli_history"].map((name) =>
   path.join(os.homedir(), name),
 );
 const REVIEW_LEDGER_DIR = path.join(os.homedir(), "Projects", "ai-docs", "reviews");
+const SESSIONS_DIR = path.join(os.homedir(), ".pi", "agent", "sessions");
 const ASK_MODE_SANDBOX_PROFILE =
   "(version 1)" +
   "(allow default)" +
   "(deny file-write*)" +
   '(allow file-write* (subpath "/tmp") (subpath "/private/tmp") (subpath "/var/folders") (subpath "/private/var/folders") (literal "/dev/null") (subpath "/dev/fd") ' +
   `(subpath ${JSON.stringify(REVIEW_LEDGER_DIR)}) ` +
+  `(subpath ${JSON.stringify(SESSIONS_DIR)}) ` +
   `${MYCLI_WRITE_PATHS.map((p) => `(literal ${JSON.stringify(p)})`).join(" ")})`;
+
+function targetsOnlySessions(input: unknown, cwd: string): boolean {
+  const record = input as { path?: unknown; paths?: unknown } | undefined;
+  const targets: unknown[] = [];
+  if (typeof record?.path === "string" && record.path) targets.push(record.path);
+  if (Array.isArray(record?.paths)) targets.push(...record.paths);
+  if (targets.length === 0) return false;
+  return targets.every((target) => {
+    if (typeof target !== "string" || !target) return false;
+    const resolved = path.resolve(cwd, target);
+    return resolved === SESSIONS_DIR || resolved.startsWith(SESSIONS_DIR + path.sep);
+  });
+}
 
 function sandboxShellQuote(command: string): string {
   // Wrap for single-quoted /bin/bash -c argument inside the sandbox-exec arg;
@@ -242,7 +259,7 @@ export default function askModeExtension(pi: ExtensionAPI): void {
     applyChildModeDefault();
 
     const modeInstruction = askModeEnabled
-      ? '\n\n[ASK MODE: ACTIVE]\nYou are in Ask Mode: a read-only research and consultation mode. Your job is to investigate, analyze, trace, and explain — dig into the issue, find the root cause, and report findings and recommendations clearly. You MUST NOT attempt to edit or write files, and you MUST NOT prepare edit plans or ask the user to unlock editing unless they explicitly ask you to apply a change.\n\nENFORCEMENT: The edit/write tools stay visible but every call is blocked with an explicit reminder, and every bash command runs inside an OS-level read-only sandbox (sandbox-exec). File writes of ANY kind — shell redirection, python/node/perl file writes, tee, base64 — are denied by the kernel, not by policy. Do not attempt shell-based edits or writes; they fail with "Operation not permitted". Do not seek workarounds; blocked attempts are expected and simply tell you to continue in research mode. Stay read-only and productive with analysis. If the user explicitly asks for an actual change, tell them the mode must be switched to EDIT (Shift+Tab) first.'
+      ? '\n\n[ASK MODE: ACTIVE]\nYou are in Ask Mode: a read-only research and consultation mode. Your job is to investigate, analyze, trace, and explain — dig into the issue, find the root cause, and report findings and recommendations clearly. You MUST NOT attempt to edit or write files, and you MUST NOT prepare edit plans or ask the user to unlock editing unless they explicitly ask you to apply a change.\n\nENFORCEMENT: The edit/write tools stay visible but every call is blocked with an explicit reminder, and every bash command runs inside an OS-level read-only sandbox (sandbox-exec). File writes of ANY kind — shell redirection, python/node/perl file writes, tee, base64 — are denied by the kernel, not by policy. One exception: writes under ~/.pi/agent/sessions are allowed so session artifacts can be saved. Do not attempt shell-based edits or writes; they fail with "Operation not permitted". Do not seek workarounds; blocked attempts are expected and simply tell you to continue in research mode. Stay read-only and productive with analysis. If the user explicitly asks for an actual change, tell them the mode must be switched to EDIT (Shift+Tab) first.'
       : "\n\n[EDIT MODE: ACTIVE]\nYou are in Edit Mode. File edits and code modifications are allowed. Any prior assistant messages telling the user to press Shift+Tab to switch to EDIT are STALE — the switch already happened. Do NOT mention Shift+Tab, Ask Mode, or read-only restrictions. Proceed directly with the user's requested edits using edit/write tools.";
 
     return {
@@ -275,10 +292,11 @@ export default function askModeExtension(pi: ExtensionAPI): void {
   // Track exact wrapped strings by input object so same-event re-entry does not
   // double-wrap, while caller-supplied `/usr/bin/sandbox-exec` commands are still wrapped.
   const wrappedBashInputs = new WeakMap<object, string>();
-  pi.on("tool_call", (event: ToolCallEvent) => {
+  pi.on("tool_call", (event: ToolCallEvent, ctx: ExtensionContext) => {
     if (!askModeEnabled) return undefined;
 
     if (EDIT_TOOLS.has(event.toolName)) {
+      if (targetsOnlySessions(event.input, ctx.cwd)) return undefined;
       return {
         block: true,
         reason: `Blocked: Ask Mode is ACTIVE — read-only research/consultation. ${event.toolName} edits are disabled; your job now is to investigate and report findings, not change files. Do not plan edits or ask to be unlocked; simply continue the analysis. Do not attempt workarounds (python heredocs, tee, redirects) — the OS sandbox denies all file writes. Only if the user explicitly asks you to apply a change, tell them the mode must be switched to EDIT (Shift+Tab) first.`,
