@@ -61,7 +61,9 @@
           "fetch_content",
           "get_search_content",
           "source_check",
-          "bash"
+          "bash",
+          "mcp:magpie/slack__conversations_replies",
+          "mcp:magpie/slack__conversations_search_messages"
         ]
       },
       "worker": {
