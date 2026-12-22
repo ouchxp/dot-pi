@@ -30,8 +30,9 @@ delegation would cost more than the work.
 Delegate broad discovery when tool outputs are large and only a small subset
 is relevant to the main task.
 
-For scout tasks, set the depth to quick or medium and give a stop rule (about 20
-tool calls). Split a broad question across several scouts; never ask one scout
+For scout tasks, set the depth to quick or medium and give a stop rule (about 40
+tool calls, or 60 when tracing across two repositories). This limit is for scouts
+only; do not give workers a tool-call limit. Split a broad question across several scouts; never ask one scout
 for "very thorough" or exhaustive work.
 
 Do not duplicate work assigned to a subagent. Continue independent work while
