@@ -19,6 +19,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
+import { EDIT_MODE_PREFIX } from "./ask-mode.ts";
 
 const SEARCH_BINARY = /^(grep|rg|ag|ack|find|fd)$/;
 const THRESHOLD = 3;
@@ -42,7 +43,7 @@ export default function (pi: ExtensionAPI) {
   if (!isToolCallEventType("bash", event)) return undefined;
   const command = event.input?.command;
   if (typeof command !== "string") return undefined;
-  if (!isPureLookup(command)) return undefined;
+  if (!isPureLookup(command.replace(EDIT_MODE_PREFIX, ""))) return undefined;
 
   pureCount += 1;
   if (pureCount >= THRESHOLD) {

@@ -9,7 +9,9 @@
  *
  * Deny rules mirrored:
  *   - bash: git add/commit/push/pull/checkout/restore/reset/clean/stash/rebase/
- *     merge/cherry-pick/revert/apply/am, git branch -d/-D, rm, rmdir, trash
+ *     merge/cherry-pick/revert/apply/am/fetch/stage/update-index/write-tree/
+ *     read-tree/gc, git branch -d/-D, rm, rmdir, trash, also when called by
+ *     path (/usr/bin/git)
  *   - tools: write/edit under ~/.pi/agent/npm/node_modules/pi-subagents
  *
  * The "ask" rules (.env reads, doom_loop, external_directory) are
@@ -50,6 +52,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
+import { EDIT_MODE_PREFIX } from "./ask-mode.ts";
 
 type BashDenyRule = {
   pattern: RegExp;
@@ -58,18 +61,19 @@ type BashDenyRule = {
 
 const BASH_DENY_RULES: BashDenyRule[] = [
   {
+    // Each flag must match in only one way: overlapping choices here freeze Pi on long flag lists.
     pattern:
-      /(^|[;&|()\s])\s*git((?:\s+(?:-C|--git-dir|--work-tree|--namespace|-c|--exec-path)\s+(?:[^\s|;&\\'"]|'[^']*'|"[^"]*")+|\s+--[^\s|;&\\]+|\s+-[^\s|;&\\]+)*)\s+(?<op>add|commit|push|pull|checkout|restore|reset|clean|stash(?!\s+(?:list|show)(?![-\w]))|rebase|merge|cherry-pick|revert|apply|am)(?![-\w])/i,
+      /(^|[;&|()\s])(?:[^\s;&|()'"]*\/)?git((?:\s+(?:-C|--git-dir|--work-tree|--namespace|-c|--exec-path)\s+(?:[^\s|;&\\'"]|'[^']*'|"[^"]*")+|\s+(?!(?:-C|--git-dir|--work-tree|--namespace|-c|--exec-path)\s)-[^\s|;&\\]+)*)\s+(?<op>add|commit|push|pull|checkout|restore|reset|clean|stash(?!\s+(?:list|show)(?![-\w]))|rebase|merge|cherry-pick|revert|apply|am|fetch|stage|update-index|write-tree|read-tree|gc|branch\s+-d)(?![-\w])/i,
     label: (match) => `git ${match.groups?.op ?? "mutation"}`,
   },
-  {
-    pattern: /(^|[;&|()\s])\s*git(?:\s+[^\s|;&\\]+)*\s+branch\s+-[dD]\b/,
-    label: () => "git branch -d/-D",
-  },
-  { pattern: /(^|[;&|()\s])\s*rm(\s+|$)/, label: () => "rm" },
-  { pattern: /(^|[;&|()\s])\s*rmdir(\s+|$)/, label: () => "rmdir" },
-  { pattern: /(^|[;&|()\s])\s*trash(\s+|$)/, label: () => "trash" },
+  { pattern: /(^|[;&|()\s])(?:[^\s;&|()'"]*\/)?rm(\s+|$)/, label: () => "rm" },
+  { pattern: /(^|[;&|()\s])(?:[^\s;&|()'"]*\/)?rmdir(\s+|$)/, label: () => "rmdir" },
+  { pattern: /(^|[;&|()\s])(?:[^\s;&|()'"]*\/)?trash(\s+|$)/, label: () => "trash" },
 ];
+
+// Matches up to the opening quote of `bash -c '...'` or `eval '...'`; '\'' is how Ask Mode re-quotes it.
+const QUOTED_SHELL_START =
+  /(\b(?:ba|z|da|k)?sh(?:\s+[^\s'"|;&]+){0,10}?\s+-\w*c\s+|\beval\s+)\$?(?:'\\''|['"])/g;
 
 // write/edit deny rule from the permissions file:
 // "write:/Users/nanw/.pi/agent/npm/node_modules/pi-subagents" and children.
@@ -87,9 +91,13 @@ function isProtectedPath(path: string): boolean {
 export default function (pi: ExtensionAPI) {
   pi.on("tool_call", (event) => {
     if (isToolCallEventType("bash", event)) {
-      const command = event.input.command;
+      // Ask Mode wraps the command in quotes first, which hides a leading git/rm from the rules.
+      const command = event.input.command
+        .replace(EDIT_MODE_PREFIX, "")
+        .replace(/^\/usr\/bin\/sandbox-exec -p '[^']*' .*?\/bin\/bash -c '/, "");
+      const unquoted = command.replace(QUOTED_SHELL_START, "$1 ");
       for (const { pattern, label } of BASH_DENY_RULES) {
-        const match = pattern.exec(command);
+        const match = pattern.exec(unquoted);
         if (match) {
           return {
             block: true,

@@ -83,14 +83,27 @@ const MYCLI_WRITE_PATHS = [".mycli.log", ".mycli_history"].map((name) =>
 );
 const AI_DOCS_DIR = path.join(os.homedir(), "Projects", "ai-docs");
 const SESSIONS_DIR = path.join(os.homedir(), ".pi", "agent", "sessions");
+// Git needs these programs to reach a remote, so blocking them stops pushes from scripts too.
+const DENY_GIT_REMOTE = '(deny process-exec (regex #"/(ssh|git-remote-https?)$"))';
 const ASK_MODE_SANDBOX_PROFILE =
   "(version 1)" +
   "(allow default)" +
+  DENY_GIT_REMOTE +
   "(deny file-write*)" +
   '(allow file-write* (subpath "/tmp") (subpath "/private/tmp") (subpath "/var/folders") (subpath "/private/var/folders") (literal "/dev/null") (subpath "/dev/fd") ' +
   `(subpath ${JSON.stringify(AI_DOCS_DIR)}) ` +
   `(subpath ${JSON.stringify(SESSIONS_DIR)}) ` +
   `${MYCLI_WRITE_PATHS.map((p) => `(literal ${JSON.stringify(p)})`).join(" ")})`;
+
+// macOS refuses to start ps, top or a second sandbox-exec inside a sandbox, so Edit Mode exempts them.
+const EDIT_MODE_SANDBOX_PROFILE =
+  "(version 1)" +
+  "(allow default)" +
+  DENY_GIT_REMOTE +
+  '(allow process-exec (with no-sandbox) (literal "/bin/ps") (literal "/usr/bin/top") (literal "/usr/bin/sandbox-exec"))';
+
+// A prefix line keeps the command text unquoted, because pi-lens parses it to find written files.
+export const EDIT_MODE_PREFIX = `[ -n "$PI_REMOTE_SANDBOX" ] || PI_REMOTE_SANDBOX=1 exec /usr/bin/sandbox-exec -p '${EDIT_MODE_SANDBOX_PROFILE}' /bin/bash -c "$BASH_EXECUTION_STRING"\n`;
 
 function targetsOnlyWritableDirs(input: unknown, cwd: string): boolean {
   const record = input as { path?: unknown; paths?: unknown } | undefined;
@@ -293,7 +306,15 @@ export default function askModeExtension(pi: ExtensionAPI): void {
   // double-wrap, while caller-supplied `/usr/bin/sandbox-exec` commands are still wrapped.
   const wrappedBashInputs = new WeakMap<object, string>();
   pi.on("tool_call", (event: ToolCallEvent, ctx: ExtensionContext) => {
-    if (!askModeEnabled) return undefined;
+    if (!askModeEnabled) {
+      if (event.toolName === "bash") {
+        const command = event.input.command as string;
+        if (!command.startsWith(EDIT_MODE_PREFIX)) {
+          event.input.command = EDIT_MODE_PREFIX + command;
+        }
+      }
+      return undefined;
+    }
 
     if (EDIT_TOOLS.has(event.toolName)) {
       if (targetsOnlyWritableDirs(event.input, ctx.cwd)) return undefined;
