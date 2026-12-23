@@ -16,9 +16,9 @@ const ledgerSummary = "";
 const PRIOR = "";
 const ROUND = 1;
 const MODELS = {
-  edge: ["magpie/group/deepseek-flash", "magpie/group/gpt-luna"],
-  callers: ["magpie/group/deepseek-flash", "magpie/group/gpt-luna"],
-  simplify: ["magpie/group/deepseek-flash", "magpie/group/gpt-luna"],
+  edge: ["magpie/group/deepseek-flash"],
+  callers: ["magpie/group/deepseek-flash", "magpie/group/gpt-terra"],
+  simplify: ["magpie/group/deepseek-flash"],
 };
 
 const angles = {
@@ -98,6 +98,8 @@ for (const r of reviewers) {
       "\nPrior-ledger summary (verify fixed/rejected items against code; overturn only with file-plus-line proof tagged [regression]):\n" +
       (ledgerSummary || "(none — first round)") +
       "\nReturn ONLY the JSON findings array.",
+    // The default acceptance contract asks for a second report, which breaks JSON parsing.
+    acceptance: { level: "none", reason: "JSON-only output" },
     timeoutMs: 3600000,
     toolTimeoutMs: 300000,
   });

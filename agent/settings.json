@@ -1,7 +1,7 @@
 {
   "defaultModel": "group/deepseek-flash",
   "defaultProvider": "magpie",
-  "lastChangelogVersion": "1.10.0",
+  "lastChangelogVersion": "1.11.0",
   "theme": "dark",
   "defaultThinkingLevel": "max",
   "modelThinkingLevels": {

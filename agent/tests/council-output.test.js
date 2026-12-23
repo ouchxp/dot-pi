@@ -74,6 +74,21 @@ test("council output keeps IDs internal and displays all three tags", async () =
   assert.equal(invalid.parseFailures.length, 1);
 });
 
+test("council children return JSON only and no model verifies its own findings", async () => {
+  const jobs = [];
+  const capture = async (batch) => {
+    jobs.push(...batch);
+    return batch.map(() => ({ ok: true, output: "[]" }));
+  };
+  await run(stage1, capture);
+  const reviewerModels = new Set(jobs.map((job) => job.model));
+  const payload = JSON.stringify({ findings: [{ id: "finding", severity: "P2" }] });
+  await run(stage2.replace('"__STAGE1_OUTPUT__"', () => JSON.stringify(payload)), capture);
+  assert.equal(jobs.length, 5);
+  for (const job of jobs) assert.equal(job.acceptance.level, "none", job.key);
+  assert.equal(reviewerModels.has(jobs.at(-1).model), false);
+});
+
 test("native council batches report failures without automatically retrying", async () => {
   let calls = 0;
   const fail = async (jobs) => {
@@ -82,7 +97,7 @@ test("native council batches report failures without automatically retrying", as
   };
   const first = await run(stage1, fail);
   assert.equal(calls, 1);
-  assert.equal(first.parseFailures.length, 6);
+  assert.equal(first.parseFailures.length, 4);
   assert.equal(first.findings.length, 0);
 
   const payload = {

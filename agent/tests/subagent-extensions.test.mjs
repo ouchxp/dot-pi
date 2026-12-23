@@ -78,10 +78,10 @@ test("forked writer preserves explicit inherited parent ASK-mode session entry",
     );
     handlers.before_agent_start({ systemPrompt: "" });
 
-    const editBlocked = handlers.tool_call({
-      toolName: "edit",
-      input: { path: "README.md" },
-    });
+    const editBlocked = handlers.tool_call(
+      { toolName: "edit", input: { path: "README.md" } },
+      { cwd: repoRoot },
+    );
     assert.equal(editBlocked?.block, true);
 
     const bashEvent = {
@@ -149,7 +149,7 @@ test(
     assert.match(event.input.command, /^\/usr\/bin\/sandbox-exec -p /);
     assert.match(
       event.input.command,
-      new RegExp(path.join(homedir(), "Projects", "ai-docs", "reviews")),
+      new RegExp(`"${path.join(homedir(), "Projects", "ai-docs")}"`),
     );
 
     // Calling ask-mode tool_call again on the same event must not nest sandbox-exec.

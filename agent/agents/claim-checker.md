@@ -3,7 +3,7 @@ name: claim-checker
 description: Checks whether each quoted source really says what a claim says (used by /refine and /story)
 tools: read, grep, find, ls, read_symbol, read_enclosing
 defaultContext: fresh
-model: magpie/group/gpt-luna
+model: magpie/group/muse-ember
 thinking: max
 toolBudget: {"soft": 40, "hard": 60, "block": "*"}
 systemPromptMode: replace

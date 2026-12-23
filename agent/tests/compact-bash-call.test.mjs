@@ -1,15 +1,22 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
-const piTuiEntry = pathToFileURL(
-	path.resolve(
-		import.meta.dirname,
-		"../install/releases/1.6.0/node_modules/@earendil-works/pi-tui/dist/index.js",
-	),
-).href;
+// Test against the active Pi version, so an upgrade that breaks this extension fails here.
+const installDir = path.resolve(import.meta.dirname, "../install");
+const piVersion = readFileSync(path.join(installDir, "current-version"), "utf8").trim();
+const piUrl = (file) =>
+	pathToFileURL(
+		path.join(installDir, "releases", piVersion, "node_modules/@earendil-works", file),
+	).href;
+const piTuiEntry = piUrl("pi-tui/dist/index.js");
+const toolExecutionEntry = piUrl(
+	"pi-coding-agent/dist/modes/interactive/components/tool-execution.js",
+);
+const themeEntry = piUrl("pi-coding-agent/dist/modes/interactive/theme/theme.js");
 
 const fakeCodingAgentUrl =
 	"data:text/javascript,export class ToolExecutionComponent {} export class AssistantMessageComponent {}";
@@ -386,12 +393,10 @@ test("patchBorderedToolStack removes blank gap and merges adjacent tool boxes wi
 		}
 	}
 
-	class FakeContainer {
+	class FakeContainer extends Container {
 		constructor(children) {
+			super();
 			this.children = children;
-		}
-		render(width) {
-			return this.children.flatMap((c) => c.render(width));
 		}
 	}
 
@@ -413,21 +418,28 @@ test("patchBorderedToolStack removes blank gap and merges adjacent tool boxes wi
 		assert.equal(stripBoxSides(lines[5]), "● read c.ts");
 		assert.equal(lines[6], `└${"─".repeat(22)}┘`);
 
-		// Mouse layout reflects merged heights (3, 2, 2) in both legacy mouseLayout and Pi 1.6 childLines.
+		// Mouse layout reflects merged heights (3, 2, 2).
 		assert.deepEqual(
 			container.mouseLayout.children.map((c) => c.height),
 			[3, 2, 2],
 		);
-		assert.deepEqual(
-			container.childLines.parts.map((p) => p.length),
-			[3, 2, 2],
-		);
+		// Pi 1.11.0 crashed here: every row must reach its own tool through Pi's mouse code.
+		const clicked = lines.map((_line, y) => {
+			for (const tool of [t1, t2, t3]) tool.lastMouse = undefined;
+			container.handleMouse({ type: "click", button: "left", x: 2, y, width: 24, height: 7 });
+			return [t1, t2, t3].map((tool) => tool.lastMouse?.y ?? "-").join("");
+		});
+		assert.deepEqual(clicked, ["0--", "1--", "2--", "-1-", "-2-", "--1", "--2"]);
 
 		// First block (unmerged top) forwards y=1 -> y=1; merged second block shifts y=0 -> y=1.
 		t1.handleMouse({ y: 1, height: 3 });
 		assert.equal(t1.lastMouse.y, 1);
 		t2.handleMouse({ y: 0, height: 2 });
 		assert.equal(t2.lastMouse.y, 1);
+
+		// After `/reload` removes the patch, Pi must still be able to redraw the same container.
+		restore();
+		assert.equal(container.render(24).length, 12);
 	} finally {
 		restore();
 	}
@@ -570,12 +582,8 @@ test("tool calls render with no background fill and status-colored ● + tool na
 });
 
 test("concurrent pending tools stop invalidating each other and keep the newest result expanded", async (context) => {
-	const { ToolExecutionComponent } = await import(
-		"../install/releases/1.6.0/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/tool-execution.js"
-	);
-	const { initTheme } = await import(
-		"../install/releases/1.6.0/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js"
-	);
+	const { ToolExecutionComponent } = await import(toolExecutionEntry);
+	const { initTheme } = await import(themeEntry);
 	initTheme("dark");
 	const resolver = loadResolver();
 	const pending = [];
@@ -843,13 +851,9 @@ test("historical thinking blocks auto-collapse while the last thinking block sta
 	}
 });
 
-test("clicking a latest tool inside real Pi 1.6 Container + ToolExecutionComponent toggles preview <-> full expanded", async () => {
-	const { ToolExecutionComponent } = await import(
-		"../install/releases/1.6.0/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/tool-execution.js"
-	);
-	const { initTheme } = await import(
-		"../install/releases/1.6.0/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js"
-	);
+test("clicking a latest tool inside real Pi Container + ToolExecutionComponent toggles preview <-> full expanded", async () => {
+	const { ToolExecutionComponent } = await import(toolExecutionEntry);
+	const { initTheme } = await import(themeEntry);
 	initTheme("dark");
 
 	const resolver = loadResolver();
@@ -884,7 +888,7 @@ test("clicking a latest tool inside real Pi 1.6 Container + ToolExecutionCompone
 		const latest = makeTool(
 			"t-2",
 			"line1\nline2\nline3\nline4\nline5",
-			"out1\nout2\nout3\nout4\nout5\nout6\nout7",
+			Array.from({ length: 17 }, (_, i) => `out${i + 1}`).join("\n"),
 		);
 		await Promise.resolve();
 
@@ -893,10 +897,7 @@ test("clicking a latest tool inside real Pi 1.6 Container + ToolExecutionCompone
 		chat.addChild(latest);
 
 		const beforeLines = chat.render(60);
-		assert.deepEqual(
-			chat.childLines?.parts.map((p) => p.length),
-			[3, 12],
-		);
+		assert.equal(beforeLines.length, 3 + 22);
 		assert.ok(beforeLines.some((l) => l.includes("… (+2 lines)")));
 
 		// Click on a row inside `latest` (below the 3-row collapsed `older` block).
@@ -919,7 +920,7 @@ test("clicking a latest tool inside real Pi 1.6 Container + ToolExecutionCompone
 
 		const expandedLines = chat.render(60);
 		assert.ok(!expandedLines.some((l) => l.includes("… (+2 lines)")), `expected full output without preview notice, got:\n${expandedLines.join("\n")}`);
-		assert.ok(expandedLines.some((l) => l.includes("out7")), `expected out7 in expanded view, got:\n${expandedLines.join("\n")}`);
+		assert.ok(expandedLines.some((l) => l.includes("out17")), `expected out17 in expanded view, got:\n${expandedLines.join("\n")}`);
 
 		// Click again to toggle back to preview.
 		const collapseResult = chat.handleMouse({

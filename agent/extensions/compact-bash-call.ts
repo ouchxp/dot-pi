@@ -130,12 +130,7 @@ interface ContainerLike {
     width: number;
     children: Array<{ component: Component; height: number }>;
   };
-  childLines?: {
-    width: number;
-    children: Component[];
-    parts: string[][];
-    lines: string[];
-  };
+  childLines?: { children: Component[] };
 }
 
 interface ToolExecutionProto {
@@ -664,12 +659,12 @@ function renderMergedStackContainer(
   }
 
   container.mouseLayout = { width, children: mouseChildren };
-  container.childLines = {
-    width,
-    children: layoutChildren,
-    parts: layoutParts,
-    lines,
-  };
+  // SAFETY: Container has these fields. Let Pi build childLines: its format changes by version.
+  const layout = new Container() as unknown as ContainerLike;
+  layout.children = layoutParts.map((part) => ({ render: () => part }));
+  originalContainerRender.call(layout, width);
+  if (layout.childLines) layout.childLines.children = layoutChildren;
+  container.childLines = layout.childLines;
   return lines;
 }
 

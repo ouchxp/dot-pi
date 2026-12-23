@@ -1,57 +1,53 @@
-Batch independent tool calls in the same assistant turn; do not wait between independent reads/greps/bash calls.
+# Pi Agent Guidelines
 
-## pi-lens Rules
+These rules apply only in Pi. `~/AGENTS.md` holds the rules shared with other agents.
 
-- The pi-lens automated check (🔴/⚠️ messages after edits) scans edited files and may flag issues that predate the change. A finding on the file does not mean the change introduced it.
-- Never add `pi-lens-ignore` comments, `lens_diagnostic_mark` suppress/defer dispositions, or any other inline suppression to silence automated checks — unless the user explicitly asks for it.
-- Let the user decide whether to track or fix findings separately; report honestly (file, line, rule, one-line reason).
+## Tools
 
-## Subagent Runs — No Attention Looping
+- Batch independent reads, searches, and commands in one turn.
+- Use `ffgrep`/`fffind` first for every keyword and name lookup, including absolute and external paths. Use `fffind` for fuzzy and glob paths. A regex or cross-repository search alone does not justify shell search.
+- Use shell `rg`/`fd`/`grep` only for real filtering pipelines, `rg -o` extraction, `rg -P` lookahead, `sed`/`awk`/`cut` range filtering, genuinely minified or single-line generated content with megabyte matches, or huge binary-like dumps. Ordinary `dist` files do not qualify. Do not work around `ff-tool-preference`.
+- Use the `ls` tool for plain listings.
+- Prefer `module_report` and `read_symbol`, or `read_enclosing` after a search hit.
+- Near the start of a coding session, activate `lsp_navigation` and `ast_grep_search` with `pi_lens_activate_tools`. For an LSP rename, verify the declaration, line, and column, and use `exactMatch: true`. Preview uncertain results, and never use a fallback column for a symbol you did not find.
+- `ask_user_question` headers allow 16 characters.
 
-- After launching an async subagent, arm the wait subscription **once** and return control. Do not re-arm, re-check status, or steer on repeated "needs attention" wakes.
-- A "needs attention" wake is a notification, not a poll. Check `subagent_supervisor pending` once; if empty, ignore the wake — the completion wake arrives on its own.
-- Only act when the run is genuinely stuck: the attention threshold fires AND a steer gets no response. Then steer once with a concrete question, or interrupt.
-- Never run status/polling loops or repeatedly inspect session files to "watch" a run. Long thinking phases (max-effort models) are normal.
+## pi-lens
 
-## Subagent Delegation
+- Findings on an edited file can be older than the change. Compare with `git show HEAD:<file>`, allowing for shifted lines, before calling one introduced.
+- Never add `pi-lens-ignore` comments, `lens_diagnostic_mark` suppress/defer dispositions, or any other inline suppression to silence automated checks, unless the user explicitly asks.
+- Report findings with file, line, rule, and a one-line reason. The user decides whether to track or fix them.
 
-You have standing authorization to delegate within the user's approved task.
+## Delegation
 
-Use subagents proactively for bounded discovery, research, routine implementation,
-and independent validation. The main agent owns decisions, coordination,
-integration, and final acceptance.
+You have standing authorization to delegate within the approved task. The main agent owns decomposition, choosing agents, decisions, coordination, integration, conflicting results, verification of important claims, final acceptance, and the final answer.
 
-Bundle related small tasks into one subagent assignment. Delegate discovery
-before spending many main-thread calls searching and reading files.
+- Delegate proactively: bounded discovery, research, routine implementation, and independent validation. Delegate before spending many main-thread calls on searching, and when tool output is large but little of it matters.
+- Bundle small related tasks into one assignment. Do a single quick lookup or a tiny, well-understood edit yourself when delegating would cost more than the work.
+- Prefer parallel delegation for independent tasks. Do not repeat work you assigned. Continue independent work while it runs; otherwise yield until the result arrives.
+- Do not pass `model` unless the user asks for one.
+- Start every reviewer or worker brief with `Read <absolute-skill-or-rule-path> before anything else.`
+- Give scouts exact questions, quick or medium depth, and a stop rule: about 40 tool calls, or 60 across two repositories. Split broad questions across scouts; never ask one for exhaustive work. Do not give workers a tool-call limit.
 
-Handle a single quick lookup or tiny, well-understood edit directly when
-delegation would cost more than the work.
+Agents:
 
-Delegate broad discovery when tool outputs are large and only a small subset
-is relevant to the main task.
-
-For scout tasks, set the depth to quick or medium and give a stop rule (about 40
-tool calls, or 60 when tracing across two repositories). This limit is for scouts
-only; do not give workers a tool-call limit. Split a broad question across several scouts; never ask one scout
-for "very thorough" or exhaustive work.
-
-Do not duplicate work assigned to a subagent. Continue independent work while
-it runs; otherwise yield until its result arrives.
-
-- **scout**: inspect unfamiliar codebases, locate relevant files, trace behavior, and gather local context.
-- **researcher**: investigate external documentation, APIs, libraries, current behavior, or factual questions. For substantial research, run multiple researchers in parallel with distinct focuses.
-- **oracle**: use for difficult, ambiguous, architectural, or high-impact decisions, especially when there are competing approaches or conflicting evidence.
-- **worker**: implement a well-understood, bounded task after necessary exploration/research is complete.
-- **reviewer**: independently review meaningful changes for correctness, edge cases, tests, regressions, and unnecessary complexity. Verify reviewer findings before acting on them.
-- **exception-detector**: scan a diff for judgment-boundary exceptions — unusual code a human reviewer would stop at (unexplained existence, deviation from codebase precedent, scope-boundary violations). Complements correctness review; launch alongside reviewer on high-risk changes, or when a previous review round felt "clean but uneasy".
-- **delegate**: use for independent bounded subtasks that do not clearly fit another specialist.
-
-Prefer parallel delegation when tasks are independent.
+- **scout:** explore unfamiliar local code, find files, trace behavior.
+- **researcher:** external docs, APIs, libraries, and facts. Run several in parallel with different focuses for substantial research.
+- **oracle:** difficult, ambiguous, architectural, or high-impact decisions, especially with competing approaches or conflicting evidence.
+- **worker:** a bounded, well-understood implementation after discovery is complete.
+- **reviewer:** independent review of meaningful changes for correctness, edge cases, tests, regressions, and complexity. Verify its findings before acting.
+- **exception-detector:** judgment-boundary exceptions in a diff: unusual code a human reviewer would stop at, such as unexplained existence, deviation from precedent, or scope-boundary violations. Run it beside `reviewer` on high-risk changes, or after a review felt "clean but uneasy".
+- **delegate:** independent bounded subtasks that do not clearly fit another agent.
 
 Typical flows:
 
-- Research: `researcher(s) [+ scout] → synthesize → oracle if needed`
-- Implementation: `scout → researcher/oracle if needed → worker → reviewer → verify/fix`
-- Simple task: handle directly.
+- **Research:** researchers, plus a scout if needed, then synthesize, then oracle if needed.
+- **Implementation:** scout, then researcher or oracle if needed, then worker, reviewer, and verify or fix.
+- **Simple task:** do it directly.
 
-The parent agent remains responsible for decomposition, choosing agents, reconciling conflicting results, verifying important claims, and producing the final answer.
+## Waiting for subagents
+
+- After an async launch, set the wait subscription once and return control. Do not re-arm it, re-check status, or steer on repeated "needs attention" wakes.
+- A "needs attention" wake is a notification. Check `subagent_supervisor pending` once. If it is empty, ignore the wake; the completion wake arrives on its own.
+- Act only when the attention threshold fires and a steer gets no response. Then steer once with a concrete question, or interrupt.
+- Never poll status in a loop or repeatedly read session files to watch a run. Long thinking phases are normal.

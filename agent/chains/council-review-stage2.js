@@ -14,7 +14,7 @@
 // The parent records the returned stage results and chairman decision in the ledger.
 
 const stage2Payload = "__STAGE1_OUTPUT__";
-const VERIFIER_MODEL = "magpie/group/gpt-luna";
+const VERIFIER_MODEL = "magpie/group/muse-ember";
 
 let payload;
 try {
@@ -100,7 +100,11 @@ for (let i = 0; i < unique.length; i++) {
       round +
       ".\nVerify this ONE finding independently against the actual code:\n" +
       JSON.stringify(slim) +
+      "\nTrace the claimed consequence to the code that produces or prevents it, even outside the cited files. " +
+      "Comments, tests and the finding's own evidence are not proof." +
       "\nReturn ONLY the single JSON verdict object.",
+    // The default acceptance contract asks for a second report, which breaks JSON parsing.
+    acceptance: { level: "none", reason: "JSON-only output" },
     timeoutMs: 3600000,
     toolTimeoutMs: 300000,
   });
