@@ -7,6 +7,8 @@
 // Replace the stage2Payload placeholder with stage1Result.stage2Payload.
 // `VERIFIER_MODEL` is the single customization point for the verifier model;
 // the chairman model is chosen at its single-child launch.
+// Findings raised by the verifier's own model are not verified here. They return
+// in `uncheckedFindings` for the main agent to check against the code.
 // Convergence counts P1/P2 signal only: P3 findings are still verified for the
 // memo low notes, but never enter the convergence tuple or the converged decision.
 // In the composed workflow, assign the final return object to stage2Result,
@@ -63,9 +65,14 @@ for (let i = 0; i < incoming.length; i++) {
   }
 }
 
+const isOwnFinding = (f) =>
+  String(f.reviewerModel || "").split(":")[0] === VERIFIER_MODEL;
+const unchecked = unique.filter(isOwnFinding);
+const toVerify = unique.filter((f) => !isOwnFinding(f));
+
 const jobs = [];
-for (let i = 0; i < unique.length; i++) {
-  const f = unique[i];
+for (let i = 0; i < toVerify.length; i++) {
+  const f = toVerify[i];
   const slim = {
     id: f.id,
     aspect: f.aspect,
@@ -87,7 +94,7 @@ for (let i = 0; i < unique.length; i++) {
       "verify finding " +
       (i + 1) +
       "/" +
-      unique.length +
+      toVerify.length +
       ": " +
       (f.file || "") +
       " " +
@@ -110,7 +117,7 @@ for (let i = 0; i < unique.length; i++) {
   });
 }
 
-const verdicts = await runs.all(jobs);
+const verdicts = jobs.length ? await runs.all(jobs) : [];
 
 function tryParseObject(s) {
   try {
@@ -187,7 +194,7 @@ function parseVerdict(text) {
 const results = [];
 const unparseableVerdicts = [];
 for (let i = 0; i < jobs.length; i++) {
-  const f = unique[i];
+  const f = toVerify[i];
   const res = verdicts[i];
   if (!res.ok) {
     results.push({
@@ -223,6 +230,7 @@ function isSignal(f) {
 const signalIncoming = incoming.filter(isSignal);
 const signalUnique = unique.filter(isSignal);
 const newUnique = signalUnique.filter((f) => f.isNew).length;
+const newUnchecked = unchecked.filter((f) => f.isNew && isSignal(f)).length;
 
 const upheld = results.filter((r) => r.verdict === "UPHELD");
 const lines = [];
@@ -281,6 +289,13 @@ for (let i = 0; i < upheld.length; i++) {
   lines.push("Check evidence: " + r.evidence);
   lines.push("");
 }
+if (unchecked.length > 0) {
+  lines.push(
+    unchecked.length +
+      " more finding(s) are not checked yet and not listed here. The main agent checks them after you. Say in one line that your verdict covers only the issues above.",
+  );
+  lines.push("");
+}
 if (duplicateCount > 0) {
   lines.push(
     "Merged " + duplicateCount + " repeat report(s) into the issues above.",
@@ -306,7 +321,8 @@ for (let i = 0; i < results.length; i++) {
     }
   }
 }
-const converged = round > 1 && newUpheldP1 === 0 && newUpheldP2 === 0;
+const converged =
+  round > 1 && newUpheldP1 === 0 && newUpheldP2 === 0 && newUnchecked === 0;
 lines.push("CONVERGENCE (report verbatim, then one-line reading):");
 lines.push(
   "prior=" +
@@ -323,11 +339,13 @@ lines.push(
     newUpheldP1 +
     " newUpheldP2=" +
     newUpheldP2 +
+    " newUnchecked=" +
+    newUnchecked +
     " converged=" +
     converged,
 );
 lines.push(
-  "Reading rule: counts are P1/P2 signal only (P3 excluded from this line); converged=true means no new upheld P1/P2 this round — the review is near exhaustive. A P3-only round converges. First round converged=false always (no baseline).",
+  "Reading rule: counts are P1/P2 signal only (P3 excluded from this line); converged=true means no new upheld or unchecked P1/P2 this round — the review is near exhaustive. A P3-only round converges. First round converged=false always (no baseline).",
 );
 lines.push("");
 
@@ -348,8 +366,10 @@ return {
     newUpheld: newUpheld,
     newUpheldP1: newUpheldP1,
     newUpheldP2: newUpheldP2,
+    newUnchecked: newUnchecked,
     converged: converged,
   },
   results: results,
+  uncheckedFindings: unchecked,
   chairmanTask: lines.join("\n"),
 };

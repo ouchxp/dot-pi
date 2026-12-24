@@ -12,9 +12,9 @@ function run(script, all) {
   return runInNewContext(`(async () => { ${script} })()`, { runs: { all } });
 }
 
-function review(findings) {
+function review(findings, angle = "callers") {
   return run(stage1, async (jobs) =>
-    jobs.map((_, i) => ({ ok: true, output: i === 0 ? JSON.stringify(findings) : "[]" })),
+    jobs.map((job) => ({ ok: true, output: job.key.includes(angle) ? JSON.stringify(findings) : "[]" })),
   );
 }
 
@@ -74,19 +74,80 @@ test("council output keeps IDs internal and displays all three tags", async () =
   assert.equal(invalid.parseFailures.length, 1);
 });
 
-test("council children return JSON only and no model verifies its own findings", async () => {
+test("council children return JSON only", async () => {
   const jobs = [];
   const capture = async (batch) => {
     jobs.push(...batch);
     return batch.map(() => ({ ok: true, output: "[]" }));
   };
   await run(stage1, capture);
-  const reviewerModels = new Set(jobs.map((job) => job.model));
   const payload = JSON.stringify({ findings: [{ id: "finding", severity: "P2" }] });
   await run(stage2.replace('"__STAGE1_OUTPUT__"', () => JSON.stringify(payload)), capture);
-  assert.equal(jobs.length, 5);
+  assert.equal(jobs.length, 4);
   for (const job of jobs) assert.equal(job.acceptance.level, "none", job.key);
-  assert.equal(reviewerModels.has(jobs.at(-1).model), false);
+});
+
+test("a small change review runs one reviewer with all three angles", async () => {
+  const launch = async (script) => {
+    const jobs = [];
+    await run(script, async (batch) => {
+      jobs.push(...batch);
+      return batch.map(() => ({ ok: true, output: "[]" }));
+    });
+    return jobs;
+  };
+  const skip = (script, angle) => script.replace(new RegExp(`  ${angle}: \\[.*\\],`), `  ${angle}: [],`);
+  const small = skip(skip(stage1, "edge"), "simplify");
+  const jobs = await launch(small);
+  assert.equal(jobs.length, 1);
+  assert.match(jobs[0].model, /gpt-terra:xhigh$/);
+  for (const angle of ["angle A", "angle B", "angle C"]) assert.ok(jobs[0].task.includes(angle), angle);
+  await assert.rejects(launch(skip(small, "callers")), /no reviewers/);
+});
+
+test("no model verifies its own findings and unchecked ones block convergence", async () => {
+  const finding = (reviewerModel, id) => ({
+    id,
+    reviewerModel,
+    claim: `[P1] [in-scope] ${id}`,
+    severity: "P1",
+    classification: "[in-scope]",
+    kind: "bug",
+    isNew: true,
+  });
+  const verify = async (findings) => {
+    const verified = [];
+    const payload = JSON.stringify({ round: 2, findings });
+    const result = await run(
+      stage2.replace('"__STAGE1_OUTPUT__"', () => JSON.stringify(payload)),
+      async (jobs) => {
+        assert.ok(jobs.length > 0);
+        verified.push(...jobs);
+        return jobs.map(() => ({ ok: true, output: '{"verdict":"REFUTED"}' }));
+      },
+    );
+    return { result, verified };
+  };
+  const verifierModel = stage2.match(/VERIFIER_MODEL = "(.+)"/)[1];
+  const own = finding(`${verifierModel}:max`, "own claim");
+  const other = finding("magpie/group/other", "other claim");
+
+  const mixed = await verify([own, other]);
+  assert.equal(mixed.verified.length, 1);
+  assert.match(mixed.verified[0].task, /other claim/);
+  assert.equal(mixed.result.results[0].finding.id, "other claim");
+  assert.equal(mixed.result.uncheckedFindings.length, 1);
+  assert.equal(mixed.result.uncheckedFindings[0].id, "own claim");
+  assert.equal(mixed.result.convergence.converged, false);
+  assert.doesNotMatch(mixed.result.chairmanTask, /own claim/);
+  assert.match(mixed.result.chairmanTask, /1 more finding\(s\) are not checked yet/);
+
+  const onlyOwn = await verify([own]);
+  assert.equal(onlyOwn.verified.length, 0);
+  assert.equal(onlyOwn.result.uncheckedFindings.length, 1);
+
+  const onlyOther = await verify([other]);
+  assert.equal(onlyOther.result.convergence.converged, true);
 });
 
 test("native council batches report failures without automatically retrying", async () => {
@@ -97,7 +158,7 @@ test("native council batches report failures without automatically retrying", as
   };
   const first = await run(stage1, fail);
   assert.equal(calls, 1);
-  assert.equal(first.parseFailures.length, 4);
+  assert.equal(first.parseFailures.length, 3);
   assert.equal(first.findings.length, 0);
 
   const payload = {

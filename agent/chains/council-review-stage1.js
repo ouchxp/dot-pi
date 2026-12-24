@@ -5,7 +5,7 @@
 // council-review skill. Native runs.all needs no injected retry helpers.
 // Edit `task`, `TICKET`, `ledgerSummary`, `PRIOR`, `ROUND`, and `MODELS` before launch.
 // `MODELS` sets the per-category model lists; lists may differ in length per
-// category. Each child launches once with its selected model.
+// category, and `[]` skips one. Each child launches once with its selected model.
 // In the composed workflow, assign the final return object to stage1Result,
 // then pass stage1Result.stage2Payload to stage 2 in a separate block scope.
 // Stop before stage 2 if stage1Result.parseFailures is non-empty.
@@ -16,15 +16,15 @@ const ledgerSummary = "";
 const PRIOR = "";
 const ROUND = 1;
 const MODELS = {
-  edge: ["magpie/group/deepseek-flash"],
-  callers: ["magpie/group/deepseek-flash", "magpie/group/gpt-terra"],
-  simplify: ["magpie/group/deepseek-flash"],
+  edge: ["magpie/group/muse-ember"],
+  callers: ["magpie/group/gpt-terra:xhigh"],
+  simplify: ["magpie/group/muse-ember"],
 };
 
 const angles = {
   edge: "correctness angle A (edge cases): boundary values, null/empty/error paths, off-by-one, missing branches in the touched code",
   callers:
-    "correctness angle B (callers and regressions): trace callers/callees of the changed symbols, broken contracts, behavior changes visible outside the diff",
+    "correctness angle B (callers and regressions): trace callers/callees of the changed symbols, broken contracts, behavior changes visible outside the diff. For each changed mutation, route, or input field, check who is allowed to call or write it (auth guard and ownership)",
   simplify:
     "correctness angle C (simplification risk): does the change do more than the ticket needs, can a smaller diff hold the same behavior, flag dead code and speculative structure",
 };
@@ -36,10 +36,8 @@ const angles = {
 // without double-counting.
 function asList(v, category) {
   const list = Array.isArray(v) ? v : [v];
-  if (list.length === 0 || !list.every((m) => typeof m === "string" && m)) {
-    throw new Error(
-      "MODELS." + category + " must be a non-empty list of model strings.",
-    );
+  if (!list.every((m) => typeof m === "string" && m)) {
+    throw new Error("MODELS." + category + " must be a list of model strings.");
   }
   return list;
 }
@@ -57,11 +55,14 @@ for (const category of ["edge", "callers", "simplify"]) {
     });
   }
 }
+if (reviewers.length === 0) throw new Error("MODELS has no reviewers.");
+if (reviewers.length === 1) reviewers[0].angle = Object.values(angles).join("; ");
 
 const SHARED_RULES =
   "\nShared rules for every reviewer: ticket scope is a hard boundary — out-of-scope code only when it breaks correctness of the in-scope change. " +
   "Judge cleanliness by ponytail rules — shortest diff that works; one finding per cut with location, what to cut, what replaces it. " +
   "Never run test suites, typecheck, lint, or build commands; review statically only. Never report test coverage, test/lint runs, or coverage gaps as findings. " +
+  "For every P2, say in `evidence` how often it can happen: a count from saved evidence, or the exact trigger plus `frequency unknown`. " +
   "Identifier rule: start every internal finding claim with `[Pn] [<tag>]`, matching severity/classification (e.g. `[P1] [regression] ...`). Set the separate `kind` field to req, bug, risk, opinion, or cleanup. Missing claim tags or kind is malformed.";
 
 const jobs = [];
