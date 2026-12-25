@@ -1,7 +1,7 @@
 {
-  "defaultModel": "group/deepseek-flash",
+  "defaultModel": "group/muse-ember",
   "defaultProvider": "magpie",
-  "lastChangelogVersion": "1.11.0",
+  "lastChangelogVersion": "1.12.0",
   "theme": "dark",
   "defaultThinkingLevel": "max",
   "modelThinkingLevels": {
