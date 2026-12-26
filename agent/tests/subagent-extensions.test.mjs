@@ -76,7 +76,16 @@ test("forked writer preserves explicit inherited parent ASK-mode session entry",
         },
       },
     );
-    handlers.before_agent_start({ systemPrompt: "" });
+    const systemPromptOptions = { sections: {} };
+    const result = handlers.before_agent_start({
+      systemPrompt: "",
+      systemPromptOptions,
+    });
+    assert.equal(result?.systemPrompt, undefined);
+    assert.match(
+      systemPromptOptions.sections.ask_mode,
+      /^\[ASK MODE: ACTIVE\]/,
+    );
 
     const editBlocked = handlers.tool_call(
       { toolName: "edit", input: { path: "README.md" } },

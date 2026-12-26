@@ -92,7 +92,8 @@ export default function (pi: ExtensionAPI) {
   pi.on("before_agent_start", async (event) => {
     if (!state.enabled || !skill) return;
     const directive = `Caveman mode ACTIVE, level: ${state.level}. Follow the instructions below.`;
-    return { systemPrompt: `${event.systemPrompt}\n\n${directive}\n${skill}` };
+    // Returning systemPrompt would make Pi drop the sections other extensions add.
+    event.systemPromptOptions.sections.caveman = `${directive}\n${skill}`;
   });
 
   pi.registerCommand("caveman", {
